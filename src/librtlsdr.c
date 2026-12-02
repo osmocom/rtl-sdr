@@ -119,6 +119,9 @@ struct rtlsdr_dev {
 	int dev_lost;
 	int driver_active;
 	unsigned int xfer_errors;
+	/* async bookkeeping: transfers currently owned by libusb, so teardown
+	 * can wait for them before freeing anything */
+	unsigned int xfer_in_flight;
 	char manufact[256];
 	char product[256];
 };
@@ -362,6 +365,8 @@ static rtlsdr_dongle_t known_devices[] = {
 #define CTRL_OUT	(LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_ENDPOINT_OUT)
 #define CTRL_TIMEOUT	300
 #define BULK_TIMEOUT	0
+/* bounded wait for cancelled transfers to be reaped before they are freed */
+#define RTLSDR_CANCEL_WAIT_MS 2000
 
 #define EEPROM_ADDR	0xa0
 
@@ -1531,10 +1536,17 @@ int rtlsdr_open(rtlsdr_dev_t **out_dev, uint32_t index)
 
 	dev->rtl_xtal = DEF_RTL_XTAL_FREQ;
 
-	/* perform a dummy write, if it fails, reset the device */
+	/* perform a dummy write, if it fails, reset the device and retry once:
+	 * a device that is still not answering must not be reported as open */
 	if (rtlsdr_write_reg(dev, USBB, USB_SYSCTL, 0x09, 1) < 0) {
 		fprintf(stderr, "Resetting device...\n");
 		libusb_reset_device(dev->devh);
+
+		if (rtlsdr_write_reg(dev, USBB, USB_SYSCTL, 0x09, 1) < 0) {
+			fprintf(stderr, "Device did not respond after reset\n");
+			r = -ENODEV;
+			goto err;
+		}
 	}
 
 	rtlsdr_init_baseband(dev);
@@ -1722,11 +1734,22 @@ static void LIBUSB_CALL _libusb_callback(struct libusb_transfer *xfer)
 {
 	rtlsdr_dev_t *dev = (rtlsdr_dev_t *)xfer->user_data;
 
+	if (dev->xfer_in_flight)
+		dev->xfer_in_flight--;
+
 	if (LIBUSB_TRANSFER_COMPLETED == xfer->status) {
 		if (dev->cb)
 			dev->cb(xfer->buffer, xfer->actual_length, dev->cb_ctx);
 
-		libusb_submit_transfer(xfer); /* resubmit transfer */
+		/* re-arm only while streaming: once teardown has begun the
+		 * transfer must stay with us, otherwise libusb would still own
+		 * a transfer we are about to free */
+		if (RTLSDR_RUNNING == dev->async_status) {
+			if (libusb_submit_transfer(xfer) < 0)
+				dev->dev_lost = 1;
+			else
+				dev->xfer_in_flight++;
+		}
 		dev->xfer_errors = 0;
 	} else if (LIBUSB_TRANSFER_CANCELLED != xfer->status) {
 #ifndef _WIN32
@@ -1760,15 +1783,28 @@ static int _rtlsdr_alloc_async_buffers(rtlsdr_dev_t *dev)
 	if (!dev->xfer) {
 		dev->xfer = malloc(dev->xfer_buf_num *
 				   sizeof(struct libusb_transfer *));
+		if (!dev->xfer)
+			return -ENOMEM;
 
-		for(i = 0; i < dev->xfer_buf_num; ++i)
+		for(i = 0; i < dev->xfer_buf_num; ++i) {
 			dev->xfer[i] = libusb_alloc_transfer(0);
+			if (!dev->xfer[i]) {
+				while (i > 0)
+					libusb_free_transfer(dev->xfer[--i]);
+				free(dev->xfer);
+				dev->xfer = NULL;
+				return -ENOMEM;
+			}
+		}
 	}
 
 	if (dev->xfer_buf)
 		return -2;
 
 	dev->xfer_buf = malloc(dev->xfer_buf_num * sizeof(unsigned char *));
+	if (!dev->xfer_buf)
+		return -ENOMEM;
+
 	memset(dev->xfer_buf, 0, dev->xfer_buf_num * sizeof(unsigned char *));
 
 #if defined(ENABLE_ZEROCOPY) && defined (__linux__) && LIBUSB_API_VERSION >= 0x01000105
@@ -1820,8 +1856,13 @@ static int _rtlsdr_alloc_async_buffers(rtlsdr_dev_t *dev)
 		for (i = 0; i < dev->xfer_buf_num; ++i) {
 			dev->xfer_buf[i] = malloc(dev->xfer_buf_len);
 
-			if (!dev->xfer_buf[i])
+			if (!dev->xfer_buf[i]) {
+				while (i > 0)
+					free(dev->xfer_buf[--i]);
+				free(dev->xfer_buf);
+				dev->xfer_buf = NULL;
 				return -ENOMEM;
+			}
 		}
 	}
 
@@ -1874,7 +1915,6 @@ int rtlsdr_read_async(rtlsdr_dev_t *dev, rtlsdr_read_async_cb_t cb, void *ctx,
 	unsigned int i;
 	int r = 0;
 	struct timeval tv = { 1, 0 };
-	struct timeval zerotv = { 0, 0 };
 	enum rtlsdr_async_status next_status = RTLSDR_INACTIVE;
 
 	if (!dev)
@@ -1885,6 +1925,7 @@ int rtlsdr_read_async(rtlsdr_dev_t *dev, rtlsdr_read_async_cb_t cb, void *ctx,
 
 	dev->async_status = RTLSDR_RUNNING;
 	dev->async_cancel = 0;
+	dev->xfer_in_flight = 0;
 
 	dev->cb = cb;
 	dev->cb_ctx = ctx;
@@ -1899,7 +1940,11 @@ int rtlsdr_read_async(rtlsdr_dev_t *dev, rtlsdr_read_async_cb_t cb, void *ctx,
 	else
 		dev->xfer_buf_len = DEFAULT_BUF_LENGTH;
 
-	_rtlsdr_alloc_async_buffers(dev);
+	r = _rtlsdr_alloc_async_buffers(dev);
+	if (r < 0) {
+		dev->async_status = RTLSDR_INACTIVE;
+		return r;
+	}
 
 	for(i = 0; i < dev->xfer_buf_num; ++i) {
 		libusb_fill_bulk_transfer(dev->xfer[i],
@@ -1922,6 +1967,7 @@ int rtlsdr_read_async(rtlsdr_dev_t *dev, rtlsdr_read_async_cb_t cb, void *ctx,
 			dev->async_status = RTLSDR_CANCELING;
 			break;
 		}
+		dev->xfer_in_flight++;
 	}
 
 	while (RTLSDR_INACTIVE != dev->async_status) {
@@ -1940,6 +1986,9 @@ int rtlsdr_read_async(rtlsdr_dev_t *dev, rtlsdr_read_async_cb_t cb, void *ctx,
 		}
 
 		if (RTLSDR_CANCELING == dev->async_status) {
+			unsigned int waited_ms = 0;
+			struct timeval wtv = { 0, 10000 }; /* 10 ms */
+
 			next_status = RTLSDR_INACTIVE;
 
 			if (!dev->xfer)
@@ -1950,31 +1999,34 @@ int rtlsdr_read_async(rtlsdr_dev_t *dev, rtlsdr_read_async_cb_t cb, void *ctx,
 					continue;
 
 				if (LIBUSB_TRANSFER_CANCELLED !=
-						dev->xfer[i]->status) {
-					r = libusb_cancel_transfer(dev->xfer[i]);
-					/* handle events after canceling
-					 * to allow transfer status to
-					 * propagate */
-#ifdef _WIN32
-					Sleep(1);
-#endif
-					libusb_handle_events_timeout_completed(dev->ctx,
-									       &zerotv, NULL);
-					if (r < 0)
-						continue;
-
-					next_status = RTLSDR_CANCELING;
-				}
+						dev->xfer[i]->status)
+					libusb_cancel_transfer(dev->xfer[i]);
 			}
 
-			if (dev->dev_lost || RTLSDR_INACTIVE == next_status) {
-				/* handle any events that still need to
-				 * be handled before exiting after we
-				 * just cancelled all transfers */
-				libusb_handle_events_timeout_completed(dev->ctx,
-								       &zerotv, NULL);
-				break;
+			/* wait (bounded) until every transfer handed to libusb
+			 * has come back: a transfer libusb still owns must not
+			 * be freed, it is walking its own list on the next
+			 * event, close or exit */
+			while (dev->xfer_in_flight > 0 &&
+					waited_ms < RTLSDR_CANCEL_WAIT_MS) {
+				if (libusb_handle_events_timeout_completed(dev->ctx,
+									   &wtv, NULL) < 0)
+					break;
+				waited_ms += 10;
 			}
+
+			if (dev->xfer_in_flight > 0) {
+				/* could not reap them: leak these rather than
+				 * free memory libusb is still going to touch */
+				fprintf(stderr, "rtlsdr_read_async: %u "
+						"transfers not reaped after "
+						"cancel, leaving them allocated\n",
+						dev->xfer_in_flight);
+				dev->xfer = NULL;
+				dev->xfer_buf = NULL;
+			}
+
+			break;
 		}
 	}
 
