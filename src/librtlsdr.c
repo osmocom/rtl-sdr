@@ -1729,19 +1729,24 @@ static void LIBUSB_CALL _libusb_callback(struct libusb_transfer *xfer)
 		libusb_submit_transfer(xfer); /* resubmit transfer */
 		dev->xfer_errors = 0;
 	} else if (LIBUSB_TRANSFER_CANCELLED != xfer->status) {
-#ifndef _WIN32
-		if (LIBUSB_TRANSFER_ERROR == xfer->status)
-			dev->xfer_errors++;
-
-		if (dev->xfer_errors >= dev->xfer_buf_num ||
-		    LIBUSB_TRANSFER_NO_DEVICE == xfer->status) {
-#endif
+		/* A transient transfer failure is handled the same way on every
+		 * platform: retry the transfer, and only consider the device lost
+		 * when every transfer has failed in a row, or immediately when
+		 * libusb reports that the device is gone. Windows used to treat
+		 * any failure as device loss, which ended streaming on the first
+		 * glitch. */
+		if (LIBUSB_TRANSFER_NO_DEVICE == xfer->status) {
 			dev->dev_lost = 1;
 			fprintf(stderr, "cb transfer status: %d, "
 				"canceling...\n", xfer->status);
-#ifndef _WIN32
+		} else if (++dev->xfer_errors >= dev->xfer_buf_num) {
+			dev->dev_lost = 1;
+			fprintf(stderr, "cb transfer status: %d, "
+				"giving up after %u failures\n",
+				xfer->status, dev->xfer_errors);
+		} else if (libusb_submit_transfer(xfer) < 0) {
+			dev->dev_lost = 1;
 		}
-#endif
 	}
 }
 
