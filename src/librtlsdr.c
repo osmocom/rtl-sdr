@@ -912,6 +912,18 @@ uint32_t rtlsdr_get_center_freq(rtlsdr_dev_t *dev)
 	return dev->freq;
 }
 
+int rtlsdr_get_pll_locked(rtlsdr_dev_t *dev)
+{
+	if (!dev)
+		return -1;
+
+	/* Only the R820T and R820T2 report whether their PLL locked */
+	if (dev->tuner_type != RTLSDR_TUNER_R820T)
+		return -1;
+
+	return dev->r82xx_p.has_lock ? 1 : 0;
+}
+
 int rtlsdr_set_freq_correction(rtlsdr_dev_t *dev, int ppm)
 {
 	int r = 0;

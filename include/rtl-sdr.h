@@ -153,6 +153,19 @@ RTLSDR_API int rtlsdr_set_center_freq(rtlsdr_dev_t *dev, uint32_t freq);
 RTLSDR_API uint32_t rtlsdr_get_center_freq(rtlsdr_dev_t *dev);
 
 /*!
+ * Get the tuner PLL lock state as left by the last tuning.
+ *
+ * rtlsdr_set_center_freq() can succeed while the tuner's PLL has not locked, in
+ * which case the tuner is not actually on the requested frequency and the device
+ * delivers noise. Only the R820T and R820T2 report a lock state.
+ *
+ * \param dev the device handle given by rtlsdr_open()
+ * \return 1 if the PLL is locked, 0 if it is not, -1 if the tuner does not
+ *         report it or dev is NULL
+ */
+RTLSDR_API int rtlsdr_get_pll_locked(rtlsdr_dev_t *dev);
+
+/*!
  * Set the frequency correction value for the device.
  *
  * \param dev the device handle given by rtlsdr_open()
