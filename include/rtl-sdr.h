@@ -292,6 +292,10 @@ RTLSDR_API int rtlsdr_set_testmode(rtlsdr_dev_t *dev, int on);
  */
 RTLSDR_API int rtlsdr_set_agc_mode(rtlsdr_dev_t *dev, int on);
 
+/* Raw R820T/R828D register access for diagnostics */
+RTLSDR_API int rtlsdr_r82xx_read_reg(rtlsdr_dev_t *dev, uint8_t reg, uint8_t *val);
+RTLSDR_API int rtlsdr_r82xx_write_reg(rtlsdr_dev_t *dev, uint8_t reg, uint8_t val, uint8_t mask);
+
 /*!
  * Enable or disable the direct sampling mode. When enabled, the IF mode
  * of the RTL2832 is activated, and rtlsdr_set_center_freq() will control

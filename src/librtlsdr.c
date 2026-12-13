@@ -2055,3 +2055,29 @@ int rtlsdr_set_bias_tee(rtlsdr_dev_t *dev, int on)
 {
 	return rtlsdr_set_bias_tee_gpio(dev, 0, on);
 }
+
+/*
+ * Raw R820T/R828D register access. Only meaningful for the R820T/R828D tuners,
+ * which is where the AGC, VGA and detector settings live.
+ */
+int rtlsdr_r82xx_read_reg(rtlsdr_dev_t *dev, uint8_t reg, uint8_t *val)
+{
+	if (!dev || !val)
+		return -1;
+
+	if ((dev->tuner_type != RTLSDR_TUNER_R820T) && (dev->tuner_type != RTLSDR_TUNER_R828D))
+		return -1;
+
+	return r82xx_read_reg(&dev->r82xx_p, reg, val) < 0 ? -1 : 0;
+}
+
+int rtlsdr_r82xx_write_reg(rtlsdr_dev_t *dev, uint8_t reg, uint8_t val, uint8_t mask)
+{
+	if (!dev)
+		return -1;
+
+	if ((dev->tuner_type != RTLSDR_TUNER_R820T) && (dev->tuner_type != RTLSDR_TUNER_R828D))
+		return -1;
+
+	return r82xx_write_reg_masked(&dev->r82xx_p, reg, val, mask) < 0 ? -1 : 0;
+}

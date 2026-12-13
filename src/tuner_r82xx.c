@@ -1425,3 +1425,18 @@ static int r82xx_gpio(struct r82xx_priv *priv, int enable)
 	return r82xx_write_reg_mask(priv, 0x0f, enable ? 1 : 0, 0x01);
 }
 #endif
+
+/*
+ * Raw register access for diagnostics: lets an application read back what the
+ * chip is actually programmed with, and poke individual fields. Used by SDRangel
+ * to expose the AGC, VGA and detector settings that the normal gain API hides.
+ */
+int r82xx_read_reg(struct r82xx_priv *priv, uint8_t reg, uint8_t *val)
+{
+	return r82xx_read(priv, reg, val, 1);
+}
+
+int r82xx_write_reg_masked(struct r82xx_priv *priv, uint8_t reg, uint8_t val, uint8_t mask)
+{
+	return r82xx_write_reg_mask(priv, reg, val, mask);
+}
