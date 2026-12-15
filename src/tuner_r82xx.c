@@ -1436,6 +1436,43 @@ int r82xx_read_reg(struct r82xx_priv *priv, uint8_t reg, uint8_t *val)
 	return r82xx_read(priv, reg, val, 1);
 }
 
+/*
+ * Read mode of the R820T/R828D always streams from register 0 to the last one before
+ * the STOP (datasheet "Read Mode": "transmission begins from core register 0 to final
+ * register"), so a register cannot be addressed on its own. Reading len bytes from
+ * register 0 therefore returns R0..R(len-1), each bit-reversed on the wire.
+ */
+int r82xx_read_block(struct r82xx_priv *priv, uint8_t reg, uint8_t *val, int len)
+{
+	return r82xx_read(priv, reg, val, len);
+}
+
+/*
+ * The library skips a write when its shadow copy already holds that value, which is both
+ * fast and correct while the library is the only writer. A raw register control is not:
+ * the chip changes some of these bits itself (the AGC loops), so the shadow drifts from
+ * the chip and the next write is dropped without an error. This variant bypasses the
+ * comparison, always transfers, and then stores the value so the shadow follows.
+ */
+int r82xx_write_reg_forced(struct r82xx_priv *priv, uint8_t reg, uint8_t val)
+{
+	int rc;
+	int idx = reg - REG_SHADOW_START;
+
+	priv->buf[0] = reg;
+	priv->buf[1] = val;
+
+	rc = rtlsdr_i2c_write_fn(priv->rtl_dev, priv->cfg->i2c_addr, priv->buf, 2);
+
+	if (rc != 2)
+		return rc < 0 ? rc : -1;
+
+	if (idx >= 0 && idx < NUM_REGS)
+		priv->regs[idx] = val;
+
+	return 0;
+}
+
 int r82xx_write_reg_masked(struct r82xx_priv *priv, uint8_t reg, uint8_t val, uint8_t mask)
 {
 	return r82xx_write_reg_mask(priv, reg, val, mask);

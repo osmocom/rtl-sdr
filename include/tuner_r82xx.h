@@ -118,5 +118,7 @@ int r82xx_set_gain(struct r82xx_priv *priv, int set_manual_gain, int gain);
 int r82xx_set_bandwidth(struct r82xx_priv *priv, int bandwidth,  uint32_t rate);
 int r82xx_read_reg(struct r82xx_priv *priv, uint8_t reg, uint8_t *val);
 int r82xx_write_reg_masked(struct r82xx_priv *priv, uint8_t reg, uint8_t val, uint8_t mask);
+int r82xx_read_block(struct r82xx_priv *priv, uint8_t reg, uint8_t *val, int len);
+int r82xx_write_reg_forced(struct r82xx_priv *priv, uint8_t reg, uint8_t val);
 
 #endif

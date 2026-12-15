@@ -295,6 +295,12 @@ RTLSDR_API int rtlsdr_set_agc_mode(rtlsdr_dev_t *dev, int on);
 /* Raw R820T/R828D register access for diagnostics */
 RTLSDR_API int rtlsdr_r82xx_read_reg(rtlsdr_dev_t *dev, uint8_t reg, uint8_t *val);
 RTLSDR_API int rtlsdr_r82xx_write_reg(rtlsdr_dev_t *dev, uint8_t reg, uint8_t val, uint8_t mask);
+RTLSDR_API int rtlsdr_r82xx_read_block(rtlsdr_dev_t *dev, uint8_t start_reg, uint8_t *buf, int len);
+RTLSDR_API int rtlsdr_r82xx_write_reg_forced(rtlsdr_dev_t *dev, uint8_t reg, uint8_t val);
+
+/* Raw RTL2832U demodulator register access (page, register, 8-bit value) */
+RTLSDR_API int rtlsdr_rtl2832_read_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t reg, uint8_t *val);
+RTLSDR_API int rtlsdr_rtl2832_write_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t reg, uint8_t val);
 
 /*!
  * Enable or disable the direct sampling mode. When enabled, the IF mode

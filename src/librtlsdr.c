@@ -2060,24 +2060,94 @@ int rtlsdr_set_bias_tee(rtlsdr_dev_t *dev, int on)
  * Raw R820T/R828D register access. Only meaningful for the R820T/R828D tuners,
  * which is where the AGC, VGA and detector settings live.
  */
+/*
+ * The R820T/R828D sits behind the RTL2832's I2C repeater. Every library tuner
+ * call opens and closes it (see rtlsdr_set_center_freq and rtlsdr_set_tuner_gain);
+ * a raw transfer without it is addressed to the RTL2832 demodulator instead,
+ * which corrupts the demodulator's own registers and leaves the receiver deaf
+ * and stuck on one frequency.
+ */
 int rtlsdr_r82xx_read_reg(rtlsdr_dev_t *dev, uint8_t reg, uint8_t *val)
 {
+	int rc;
+
 	if (!dev || !val)
 		return -1;
 
 	if ((dev->tuner_type != RTLSDR_TUNER_R820T) && (dev->tuner_type != RTLSDR_TUNER_R828D))
 		return -1;
 
-	return r82xx_read_reg(&dev->r82xx_p, reg, val) < 0 ? -1 : 0;
+	rtlsdr_set_i2c_repeater(dev, 1);
+	rc = r82xx_read_reg(&dev->r82xx_p, reg, val);
+	rtlsdr_set_i2c_repeater(dev, 0);
+
+	return rc < 0 ? -1 : 0;
 }
 
-int rtlsdr_r82xx_write_reg(rtlsdr_dev_t *dev, uint8_t reg, uint8_t val, uint8_t mask)
+int rtlsdr_r82xx_write_reg_forced(rtlsdr_dev_t *dev, uint8_t reg, uint8_t val)
 {
+	int rc;
+
 	if (!dev)
 		return -1;
 
 	if ((dev->tuner_type != RTLSDR_TUNER_R820T) && (dev->tuner_type != RTLSDR_TUNER_R828D))
 		return -1;
 
-	return r82xx_write_reg_masked(&dev->r82xx_p, reg, val, mask) < 0 ? -1 : 0;
+	rtlsdr_set_i2c_repeater(dev, 1);
+	rc = r82xx_write_reg_forced(&dev->r82xx_p, reg, val);
+	rtlsdr_set_i2c_repeater(dev, 0);
+
+	return rc < 0 ? -1 : 0;
+}
+
+int rtlsdr_r82xx_read_block(rtlsdr_dev_t *dev, uint8_t start_reg, uint8_t *buf, int len)
+{
+	int rc;
+
+	if (!dev || !buf || len <= 0)
+		return -1;
+
+	if ((dev->tuner_type != RTLSDR_TUNER_R820T) && (dev->tuner_type != RTLSDR_TUNER_R828D))
+		return -1;
+
+	rtlsdr_set_i2c_repeater(dev, 1);
+	rc = r82xx_read_block(&dev->r82xx_p, start_reg, buf, len);
+	rtlsdr_set_i2c_repeater(dev, 0);
+
+	return rc < 0 ? -1 : 0;
+}
+
+int rtlsdr_r82xx_write_reg(rtlsdr_dev_t *dev, uint8_t reg, uint8_t val, uint8_t mask)
+{
+	int rc;
+
+	if (!dev)
+		return -1;
+
+	if ((dev->tuner_type != RTLSDR_TUNER_R820T) && (dev->tuner_type != RTLSDR_TUNER_R828D))
+		return -1;
+
+	rtlsdr_set_i2c_repeater(dev, 1);
+	rc = r82xx_write_reg_masked(&dev->r82xx_p, reg, val, mask);
+	rtlsdr_set_i2c_repeater(dev, 0);
+
+	return rc < 0 ? -1 : 0;
+}
+
+int rtlsdr_rtl2832_read_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t reg, uint8_t *val)
+{
+	if (!dev || !val)
+		return -1;
+
+	*val = (uint8_t) (rtlsdr_demod_read_reg(dev, page, reg, 1) & 0xff);
+	return 0;
+}
+
+int rtlsdr_rtl2832_write_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t reg, uint8_t val)
+{
+	if (!dev)
+		return -1;
+
+	return rtlsdr_demod_write_reg(dev, page, reg, val, 1) < 0 ? -1 : 0;
 }
